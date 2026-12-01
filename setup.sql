@@ -1,0 +1,10 @@
+create table if not exists public.mathlab_items(id uuid primary key default gen_random_uuid(),kind text not null check(kind in ('material','question')),subject text not null,title text not null,body text not null,image_url text,options jsonb not null default '[]',correct integer,explanation text,created_at timestamptz default now());
+alter table public.mathlab_items enable row level security;
+create policy "read mathlab items" on public.mathlab_items for select to anon,authenticated using(true);
+create policy "teacher manages mathlab items" on public.mathlab_items for all to authenticated using(public.is_teacher()) with check(public.is_teacher());
+create table if not exists public.mathlab_responses(id bigint generated always as identity primary key,user_id uuid not null references auth.users(id),question_id uuid references public.mathlab_items(id) on delete set null,answer integer not null,correct boolean not null,created_at timestamptz default now());
+alter table public.mathlab_responses enable row level security;
+create policy "read own or teacher responses" on public.mathlab_responses for select to authenticated using(auth.uid()=user_id or public.is_teacher());
+create or replace function public.mathlab_answer(qid uuid,choice integer) returns boolean language plpgsql security definer set search_path=public as $$ declare k integer; n integer; begin if auth.uid() is null then raise exception 'Login required'; end if; select correct,jsonb_array_length(options) into k,n from public.mathlab_items where id=qid and kind='question'; if k is null or choice is null or choice<0 or choice>=n then raise exception 'Invalid answer'; end if; insert into public.mathlab_responses(user_id,question_id,answer,correct) values(auth.uid(),qid,choice,choice=k); return choice=k; end; $$;
+revoke all on function public.mathlab_answer(uuid,integer) from public;
+grant execute on function public.mathlab_answer(uuid,integer) to authenticated;
